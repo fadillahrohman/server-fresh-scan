@@ -1,12 +1,12 @@
 import json
-import os
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, jsonify, request
 from sqlalchemy import func
 
 from app.errors import ApiError
 from app.extensions import db
 from app.models import Feedback, ScanHistory
+from app.storage import model_artifact_bytes
 
 
 feedback_bp = Blueprint("feedback", __name__)
@@ -78,11 +78,11 @@ def evaluation_summary():
     decided = [r for r in rows if r.final_predicted in STATUS_TO_CLASS]
     final_correct = sum(STATUS_TO_CLASS[r.final_predicted] == r.correct_status for r in decided)
 
-    metrics_path = os.path.join(current_app.config["MODEL_DIR"], "evaluation_metrics.json")
     offline = None
-    if os.path.isfile(metrics_path):
-        with open(metrics_path, encoding="utf-8") as file:
-            offline = json.load(file)
+    try:
+        offline = json.loads(model_artifact_bytes("evaluation_metrics.json"))
+    except FileNotFoundError:
+        offline = None
 
     status_counts = dict(
         db.session.query(ScanHistory.final_status, func.count(ScanHistory.id))

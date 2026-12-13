@@ -4,13 +4,21 @@ REST API Flask untuk aplikasi Fresh Scan. Menerima foto buah, menjalankan model 
 
 ## Menjalankan
 
-Butuh Python 3.11 dan PostgreSQL.
+Butuh Python dan database PostgreSQL. Untuk Supabase, ambil URI **Session pooler**
+dari **Project Dashboard → Connect** (cocok untuk host IPv4). Gunakan koneksi **Direct**
+hanya jika host backend mendukung IPv6 atau IPv4 add-on. Masukkan URI ke `DATABASE_URL`
+di `.env`; encode karakter khusus pada password sebagai URL encoding. Koneksi ke endpoint
+Supabase otomatis menggunakan TLS (`sslmode=require`) jika parameter tersebut belum ada,
+dan pool koneksi memeriksa koneksi usang sebelum dipakai.
+
+Backend ini mengakses PostgreSQL langsung melalui SQLAlchemy. Untuk koneksi database,
+gunakan `DATABASE_URL`; `SUPABASE_URL` dan publishable/anon key tidak menggantikannya.
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env            # lalu isi DATABASE_URL
+copy .env.example .env            # ganti DATABASE_URL dengan URI dari Supabase
 flask --app run db upgrade
 flask --app run seed-data
 python run.py                     # http://0.0.0.0:5000
@@ -88,3 +96,39 @@ python -m unittest discover -s tests
 ```
 
 Tes memakai SQLite in-memory dan model palsu, jadi tidak butuh PostgreSQL atau file model.
+
+## Deploy ke Vercel
+
+Konfigurasi Vercel ada di `vercel.json`, entrypoint Flask di `index.py`, dan runtime Python
+di `.python-version` (3.12). File upload di Vercel tidak persisten, maka deployment otomatis
+memakai Supabase Storage; backend lokal tetap memakai folder `uploads/`.
+
+1. Buat bucket Supabase bernama `fresh-scan` dan biarkan **private**.
+2. Tambahkan environment variables ini di **Vercel → Project → Settings → Environment Variables**:
+   - `DATABASE_URL`: URI Session pooler Supabase, termasuk password yang sudah di-URL-encode.
+   - `SUPABASE_URL`: URL project Supabase.
+   - `SUPABASE_SERVICE_ROLE_KEY`: secret/service-role key untuk backend. **Jangan** gunakan
+     publishable/anon key, `NEXT_PUBLIC_`, atau kirim secret ini ke frontend.
+   - `SUPABASE_STORAGE_BUCKET`: `fresh-scan`.
+   - `STORAGE_BACKEND`: `supabase`.
+   - `CORS_ORIGINS`: origin frontend yang diizinkan, tanpa `*` untuk production.
+   - `MAX_UPLOAD_MB`: `4` (request body Vercel dibatasi 4.5 MB).
+3. Siapkan bucket model dan database dari komputer lokal. Pastikan `.env` lokal memiliki
+   `SUPABASE_URL` dan `SUPABASE_SERVICE_ROLE_KEY`, lalu jalankan:
+
+   ```bash
+   python scripts/upload_model_artifacts.py
+   flask --app run db upgrade
+   flask --app run seed-data
+   ```
+
+   Script mengunggah artefak dari `ml_artifacts/` ke folder `models/` dalam bucket privat.
+   Jalankan migrasi database sebelum deployment pertama; Vercel tidak menjalankan migrasi
+   secara otomatis.
+4. Import repository Git di Vercel lalu deploy, atau gunakan Vercel CLI (`vercel`).
+   Verifikasi deployment dengan membuka `/api/health`; `model_available` harus `true`.
+
+Vercel menggunakan folder `/tmp` hanya sebagai cache model per instance; foto dan scan
+pending disimpan di Supabase Storage agar tersedia lintas invocation. Bucket tetap privat;
+backend membacanya menggunakan secret server-side. Endpoint API tetap memiliki model
+otorisasi yang sama seperti sebelumnya (`user_id` dari request belum diverifikasi Firebase).

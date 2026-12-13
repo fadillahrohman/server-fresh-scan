@@ -80,6 +80,19 @@ class ForwardChainingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "confidence must be a number"):
             self.infer("segar", "segar", svm_confidence=1.1)
 
+    def test_supabase_connection_enables_tls_by_default(self):
+        class SupabaseConfig:
+            SQLALCHEMY_DATABASE_URI = "postgresql://postgres:password@db.example.supabase.co/postgres"
+            CORS_ORIGINS = ["*"]
+
+        app = create_app(SupabaseConfig)
+        with app.app_context():
+            driver = db.engine.dialect.driver
+            _, connect_args = db.engine.dialect.create_connect_args(db.engine.url)
+
+        self.assertEqual(driver, "psycopg2")
+        self.assertEqual(connect_args["sslmode"], "require")
+
 
 if __name__ == "__main__":
     unittest.main()

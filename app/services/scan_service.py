@@ -19,24 +19,23 @@ from app.extensions import db
 from app.models import Fruit, ScanHistory
 from app.services.ai.forward_chaining import evaluate_forward_chaining
 from app.services.ml import get_model
+from app.storage import delete_object, get_object, list_objects, put_object
 
 
 TOKEN_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 MAX_SAVED_SIDE = 1024
 
 
-def _upload_dir():
-    folder = current_app.config["UPLOAD_FOLDER"]
-    os.makedirs(os.path.join(folder, "pending"), exist_ok=True)
-    return folder
-
-
 def _pending_path(token):
-    return os.path.join(_upload_dir(), "pending", f"{token}.json")
+    return f"pending/{token}.json"
 
 
 def _image_filename(token):
     return f"{token}.jpg"
+
+
+def _image_path(filename):
+    return f"images/{filename}"
 
 
 def _open_image(image_bytes):
@@ -50,7 +49,9 @@ def _open_image(image_bytes):
 
 def _store_image(image, token):
     image.thumbnail((MAX_SAVED_SIDE, MAX_SAVED_SIDE))
-    image.save(os.path.join(_upload_dir(), _image_filename(token)), "JPEG", quality=85)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=85)
+    put_object(_image_path(_image_filename(token)), buffer.getvalue(), "image/jpeg")
 
 
 def _fresh_probability(prediction):
@@ -72,20 +73,24 @@ def fresh_percentages(svm_prediction, rf_prediction):
 
 def remove_expired_pending():
     ttl_seconds = float(current_app.config["PENDING_SCAN_TTL_HOURS"]) * 3600
-    folder = _upload_dir()
     now = time.time()
-    for name in os.listdir(os.path.join(folder, "pending")):
-        path = os.path.join(folder, "pending", name)
-        token = name.removesuffix(".json")
+    for path in list_objects("pending/"):
+        if not path.endswith(".json"):
+            continue
         try:
-            if now - os.path.getmtime(path) < ttl_seconds:
+            payload = json.loads(get_object(path))
+            created_at = payload.get("created_at")
+            if current_app.config["STORAGE_BACKEND"] == "local" or created_at is None:
+                created_at = os.path.getmtime(
+                    os.path.join(current_app.config["UPLOAD_FOLDER"], path)
+                )
+            if now - float(created_at) < ttl_seconds:
                 continue
-            os.remove(path)
-            image = os.path.join(folder, _image_filename(token))
-            if os.path.exists(image):
-                os.remove(image)
-        except OSError:
-            current_app.logger.warning("Could not remove expired pending scan %s", name)
+            token = os.path.basename(path).removesuffix(".json")
+            delete_object(path)
+            delete_object(_image_path(_image_filename(token)))
+        except FileNotFoundError:
+            continue
 
 
 def classify_image(image_bytes):
@@ -145,8 +150,12 @@ def classify_image(image_bytes):
     }
 
     _store_image(image, token)
-    with open(_pending_path(token), "w", encoding="utf-8") as file:
-        json.dump(result, file)
+    pending = {"created_at": time.time(), "result": result}
+    put_object(
+        _pending_path(token),
+        json.dumps(pending).encode("utf-8"),
+        "application/json",
+    )
     remove_expired_pending()
     return result
 
@@ -163,10 +172,25 @@ def save_scan(user_id, token):
         return existing, False
 
     path = _pending_path(token)
-    if not os.path.exists(path):
-        raise ApiError("Hasil scan tidak ditemukan atau sudah kedaluwarsa. Silakan scan ulang.", 404)
-    with open(path, encoding="utf-8") as file:
-        result = json.load(file)
+    try:
+        pending = json.loads(get_object(path))
+    except FileNotFoundError as error:
+        raise ApiError(
+            "Hasil scan tidak ditemukan atau sudah kedaluwarsa. Silakan scan ulang.",
+            404,
+        ) from error
+    created_at = pending.get("created_at")
+    if created_at is not None and (
+        time.time() - float(created_at)
+        >= float(current_app.config["PENDING_SCAN_TTL_HOURS"]) * 3600
+    ):
+        delete_object(path)
+        delete_object(_image_path(_image_filename(token)))
+        raise ApiError(
+            "Hasil scan tidak ditemukan atau sudah kedaluwarsa. Silakan scan ulang.",
+            404,
+        )
+    result = pending.get("result", pending)
 
     scan = ScanHistory(
         user_id=user_id,
@@ -187,13 +211,11 @@ def save_scan(user_id, token):
     )
     db.session.add(scan)
     db.session.commit()
-    os.remove(path)
+    delete_object(path)
     return scan, True
 
 
 def delete_scan(scan):
-    image = os.path.join(_upload_dir(), scan.image_path)
     db.session.delete(scan)
     db.session.commit()
-    if os.path.exists(image):
-        os.remove(image)
+    delete_object(_image_path(scan.image_path))

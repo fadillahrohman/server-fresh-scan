@@ -1,0 +1,11 @@
+.venv
+.git
+.agents
+.github
+tests
+uploads
+ml_artifacts
+__pycache__
+.env
+.env.*
+skills-lock.json

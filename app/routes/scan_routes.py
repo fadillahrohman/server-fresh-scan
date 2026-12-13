@@ -1,4 +1,7 @@
-from flask import Blueprint, current_app, jsonify, request, send_from_directory, url_for
+import re
+from io import BytesIO
+
+from flask import Blueprint, jsonify, request, send_file, url_for
 
 from app.errors import ApiError
 from app.extensions import db
@@ -9,11 +12,13 @@ from app.services.scan_service import (
     fresh_percentages,
     save_scan,
 )
+from app.storage import get_object
 
 
 scan_bp = Blueprint("scans", __name__)
 
 MAX_HISTORY = 100
+IMAGE_FILENAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.jpg$")
 
 
 def _image_url(filename):
@@ -81,7 +86,11 @@ def classify():
         raise ApiError("File foto kosong.", 400)
 
     result = classify_image(image_bytes)
-    data = {key: value for key, value in result.items() if key != "image_filename"}
+    data = {
+        key: value
+        for key, value in result.items()
+        if key not in ("image_filename", "_created_at")
+    }
     data["image_url"] = _image_url(result["image_filename"])
     return jsonify({"status": "success", "data": data}), 200
 
@@ -125,7 +134,10 @@ def remove_history(scan_id):
 
 @scan_bp.get("/uploads/<path:filename>")
 def get_upload(filename):
-    # send_from_directory rejects paths outside the folder; pending/ holds JSON, not images.
-    if "/" in filename or "\\" in filename:
+    if not IMAGE_FILENAME_PATTERN.fullmatch(filename):
         raise ApiError("Foto tidak ditemukan.", 404)
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], filename)
+    try:
+        image = get_object(f"images/{filename}")
+    except FileNotFoundError as error:
+        raise ApiError("Foto tidak ditemukan.", 404) from error
+    return send_file(BytesIO(image), mimetype="image/jpeg")

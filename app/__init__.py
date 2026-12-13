@@ -1,5 +1,6 @@
 from flask import Flask
 from flask_cors import CORS
+from sqlalchemy.engine import make_url
 
 from app.config import DEFAULTS, Config
 from app.errors import register_error_handlers
@@ -26,6 +27,28 @@ def create_app(config_class=Config):
         "TESTING"
     ):
         raise RuntimeError("The application database must use PostgreSQL.")
+    if app.config["STORAGE_BACKEND"] not in ("local", "supabase"):
+        raise RuntimeError("STORAGE_BACKEND must be either 'local' or 'supabase'.")
+    if app.config["STORAGE_BACKEND"] == "supabase" and not all(
+        (
+            app.config["SUPABASE_URL"],
+            app.config["SUPABASE_SERVICE_ROLE_KEY"],
+            app.config["SUPABASE_STORAGE_BUCKET"],
+        )
+    ):
+        raise RuntimeError(
+            "SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and "
+            "SUPABASE_STORAGE_BUCKET are required for Supabase Storage."
+        )
+    database_url = make_url(database_uri)
+    if database_url.drivername == "postgresql":
+        database_url = database_url.set(drivername="postgresql+psycopg2")
+    if database_url.host and (
+        database_url.host.endswith(".supabase.co")
+        or database_url.host.endswith(".pooler.supabase.com")
+    ) and "sslmode" not in database_url.query:
+        database_url = database_url.update_query_dict({"sslmode": "require"})
+    app.config["SQLALCHEMY_DATABASE_URI"] = database_url
     db.init_app(app)
     migrate.init_app(app, db)
     CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})

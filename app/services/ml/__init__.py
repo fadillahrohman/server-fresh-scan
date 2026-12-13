@@ -1,9 +1,12 @@
-import os
 import threading
 
 from flask import current_app
 
 from app.errors import ApiError
+from app.storage import (
+    ensure_model_artifacts,
+    model_artifact_available,
+)
 
 
 _lock = threading.Lock()
@@ -19,18 +22,21 @@ def get_model():
     with _lock:
         model = current_app.extensions.get(EXTENSION_KEY)
         if model is None:
-            model_dir = current_app.config["MODEL_DIR"]
-            if not os.path.isfile(os.path.join(model_dir, "model_info.json")):
-                current_app.logger.error("Model artifacts not found in %s", model_dir)
+            if not model_artifact_available("model_info.json"):
+                current_app.logger.error(
+                    "Model artifacts not found for storage backend %s",
+                    current_app.config["STORAGE_BACKEND"],
+                )
                 raise ApiError("Model belum tersedia di server.", 503)
             from fresh_scan_ml.predictor import FreshScanModel
 
+            model_dir = ensure_model_artifacts()
             model = FreshScanModel(model_dir)
             current_app.extensions[EXTENSION_KEY] = model
     return model
 
 
 def model_available():
-    return EXTENSION_KEY in current_app.extensions or os.path.isfile(
-        os.path.join(current_app.config["MODEL_DIR"], "model_info.json")
+    return EXTENSION_KEY in current_app.extensions or model_artifact_available(
+        "model_info.json"
     )
