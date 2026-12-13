@@ -93,6 +93,18 @@ class ForwardChainingTests(unittest.TestCase):
         self.assertEqual(driver, "psycopg2")
         self.assertEqual(connect_args["sslmode"], "require")
 
+    def test_supabase_storage_rejects_publishable_key(self):
+        class SupabaseConfig:
+            SQLALCHEMY_DATABASE_URI = "postgresql://postgres:password@db.example.supabase.co/postgres"
+            STORAGE_BACKEND = "supabase"
+            SUPABASE_URL = "https://example.supabase.co"
+            SUPABASE_SERVICE_ROLE_KEY = "sb_publishable_not-a-secret"
+            SUPABASE_STORAGE_BUCKET = "fresh-scan"
+            CORS_ORIGINS = ["*"]
+
+        with self.assertRaisesRegex(RuntimeError, "is a publishable key"):
+            create_app(SupabaseConfig)
+
 
 if __name__ == "__main__":
     unittest.main()

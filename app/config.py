@@ -39,9 +39,7 @@ class Config:
 # Defaults for configs that do not set every option (for example the test configs).
 DEFAULTS = {
     "SQLALCHEMY_ENGINE_OPTIONS": {"pool_pre_ping": True},
-    "STORAGE_BACKEND": os.getenv(
-        "STORAGE_BACKEND", "supabase" if os.getenv("VERCEL") else "local"
-    ).lower(),
+    "STORAGE_BACKEND": "local",
     "SUPABASE_URL": os.getenv("SUPABASE_URL"),
     "SUPABASE_SERVICE_ROLE_KEY": os.getenv("SUPABASE_SERVICE_ROLE_KEY"),
     "SUPABASE_STORAGE_BUCKET": os.getenv("SUPABASE_STORAGE_BUCKET", "fresh-scan"),

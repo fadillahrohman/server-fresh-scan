@@ -40,6 +40,14 @@ def create_app(config_class=Config):
             "SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and "
             "SUPABASE_STORAGE_BUCKET are required for Supabase Storage."
         )
+    if (
+        app.config["STORAGE_BACKEND"] == "supabase"
+        and app.config["SUPABASE_SERVICE_ROLE_KEY"].startswith("sb_publishable_")
+    ):
+        raise RuntimeError(
+            "SUPABASE_SERVICE_ROLE_KEY is a publishable key. Use a Supabase secret "
+            "key (sb_secret_...) or legacy service_role key."
+        )
     database_url = make_url(database_uri)
     if database_url.drivername == "postgresql":
         database_url = database_url.set(drivername="postgresql+psycopg2")
